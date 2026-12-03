@@ -6,8 +6,8 @@
 >
 > - The change is on the branch `plenum-static-routes`. `main` and `develop` are upstream's.
 > - Install the tag, in the node's venv, after the platform's first start:
->   `pip install --force-reinstall --no-deps "git+https://github.com/plenum-project/lib-protocol-proxy-bacnet@plenum-2.0.0rc4.post2"`
-> - Use `post2` or later. `post1` sends the request but drops the routed reply, so every read of a routed device times out.
+>   `pip install --force-reinstall --no-deps "git+https://github.com/plenum-project/lib-protocol-proxy-bacnet@plenum-2.0.0rc4.post3"`
+> - Use `post3` or later. `post1` sends the request but drops the routed reply, so every read of a routed device times out. Through `post2` a device whose I-Am does not reach the node (it answers a Who-Is by broadcast, behind a router on another subnet) polls "no response" although it answers every read: `post3` asks its device object directly.
 > - How it is used, and the routes file Plenum writes: the [Plenum runbook](https://github.com/plenum-project/plenum/blob/main/docs/runbook.md), section 8.5.
 > - The same change as a patch against the stock package: `contrib/lib-protocol-proxy-bacnet` in the Plenum repository.
 >

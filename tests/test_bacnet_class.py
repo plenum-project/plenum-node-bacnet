@@ -98,6 +98,8 @@ def test_batch_read_collects_callback_results_and_survives_exceptions(bacnet):
     async def fake_run(self, app, callback):
         callback('t', 68.25)
         callback('f', RuntimeError('no response'))
+    # the device is known (tests/test_device_info.py covers the one that is not)
+    bacnet.ensure_device_info = mock.AsyncMock(return_value=True)
     with mock.patch.object(bacnet_module.BatchRead, 'run', fake_run):
         result = run(bacnet.batch_read('10.0.0.5', {'t': {'object_id': 'analog-input,1', 'property': 'present-value', 'array_index': None},
                                                     'f': {'object_id': 'binary-value,1', 'property': 'present-value', 'array_index': 0}}))
