@@ -41,12 +41,12 @@ class BACnetProxy(AsyncioProtocolProxy):
     LAUNCHER = 'launch_bacnet'
 
     # BatchRead works through one device's references sequentially, in ReadPropertyMultiple chunks of ten. A silent
-    # device costs a full APDU timeout-and-retry cycle per chunk, plus a Who-Is and a protocol-services read when it is
-    # first seen. The IPC limit on BATCH_READ must outlast that, or the proxy abandons the batch at the same moment
+    # device costs a full APDU timeout-and-retry cycle per chunk, plus a Who-Is, a read of its device object when no
+    # I-Am comes back, and a protocol-services read when it is first seen. The IPC limit on BATCH_READ must outlast that, or the proxy abandons the batch at the same moment
     # the driver stops waiting.
     RPM_CHUNK_SIZE = 10
     DEFAULT_BATCH_CHUNKS = 3          # 24 points at the driver's default max_per_request
-    SETUP_CYCLES = 2                  # Who-Is + protocol-services-supported
+    SETUP_CYCLES = 3                  # Who-Is, device info read when no I-Am came, protocol-services-supported
     MIN_CALLBACK_TIMEOUT = 30.0
 
     def __init__(self, local_interface, bacnet_port=0, vendor_id=999, object_name='VOLTTRON BACnet Proxy',
@@ -272,6 +272,10 @@ class BACnetProxy(AsyncioProtocolProxy):
         device_instance_low = message.get('device_instance_low', 0)
         device_instance_high = message.get('device_instance_high', 4194303)
         dest = message.get('dest', '255.255.255.255:47808')
+        if device_instance_low == device_instance_high:
+            # a driver's ping of the one device it is configured with: keep which instance is at that
+            # address, for a device whose I-Am never reaches this host (BACnet.ensure_device_info)
+            self.bacnet.remember_instance(dest, device_instance_low)
         result = await self.bacnet.who_is(device_instance_low, device_instance_high, dest)
         return serialize(result)
 

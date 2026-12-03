@@ -42,6 +42,9 @@ class FakeBACnet:
         self.replies: dict[str, list] = {}
         self.app = object()
 
+    def remember_instance(self, device_address, device_instance):   # the one call that is not awaited
+        self.calls.append(('remember_instance', (device_address, device_instance), {}))
+
     def queue(self, method, *replies):
         self.replies.setdefault(method, []).extend(replies)
 

@@ -16,7 +16,7 @@ from bacpypes3.lib.batchread import BatchRead, DeviceAddressObjectPropertyRefere
 from bacpypes3.netservice import RouterEntryStatus
 from bacpypes3.pdu import Address
 from bacpypes3.apdu import (ConfirmedPrivateTransferACK, ConfirmedPrivateTransferError, ConfirmedPrivateTransferRequest,
-                            ErrorRejectAbortNack, TimeSynchronizationRequest)
+                            ErrorRejectAbortNack, IAmRequest, TimeSynchronizationRequest)
 from bacpypes3.primitivedata import Date, Null, ObjectIdentifier, ObjectType, TagList, Time, PropertyIdentifier
 from bacpypes3.vendor import get_vendor_info
 
@@ -62,6 +62,10 @@ class BACnet:
             router_info_cache=router_info_cache,
             aseID=ase_id
         )
+        # device address -> device instance, from the driver's directed Who-Is (it names the instance it
+        # is configured with); and address -> when a device that answered nothing may be asked again
+        self.known_instances: dict[str, int] = {}
+        self.silent_until: dict[str, float] = {}
         self.static_routes = {int(k): str(v) for k, v in (static_routes or {}).items()}
         if self.static_routes:
             asyncio.get_event_loop().create_task(self.install_static_routes())
@@ -116,9 +120,70 @@ class BACnet:
         return await self.read_property(device_address=address, object_identifier='device:4194303',
                                         property_identifier=property_name)
 
+    WILDCARD_DEVICE_INSTANCE = 4194303
+    SILENT_RETRY_SECONDS = 300.0
+
+    def remember_instance(self, device_address, device_instance) -> None:
+        """Keep the device instance the driver named for an address (its directed Who-Is carries it)."""
+        try:
+            self.known_instances[str(Address(device_address))] = int(device_instance)
+        except (TypeError, ValueError):
+            pass
+
+    async def ensure_device_info(self, device_address: str) -> bool:
+        """Make sure bacpypes3 knows the device at `device_address` before a batch read, with or without
+        an I-Am. -> True when it does.
+
+        BatchRead will not read a device it has no device info for: it sends a Who-Is and, when no I-Am
+        comes back, reports "no response" for every point without sending a read. A device behind a
+        router on another subnet often answers a Who-Is with a *broadcast* I-Am, which its router puts
+        on its own subnet and which never reaches this host, although the same device answers every
+        unicast request. So when the Who-Is goes unanswered, ask the device object directly for what
+        the I-Am would have said and enter that."""
+        address = Address(device_address)
+        key = str(address)
+        cache = self.app.device_info_cache
+        if await cache.get_device_info(address):
+            return True
+        if time.monotonic() < self.silent_until.get(key, 0.0):
+            return False
+        try:
+            i_ams = await self.app.who_is(address=address)
+        except Exception as e:  # a Who-Is that cannot be sent is not the end: the read may still go
+            _log.debug(f'Who-Is to {key} failed: {e}')
+            i_ams = []
+        if len(i_ams) == 1:
+            await cache.set_device_info(i_ams[0])
+            return True
+        if len(i_ams) > 1:
+            _log.warning(f'{len(i_ams)} devices answered a Who-Is to {key}: not reading it')
+            return False
+        instance = self.known_instances.get(key, self.WILDCARD_DEVICE_INSTANCE)
+        try:
+            device = ObjectIdentifier(('device', instance))
+            identifier = await self.app.read_property(address, device, 'object-identifier')
+            max_apdu = await self.app.read_property(address, identifier, 'max-apdu-length-accepted')
+            segmentation = await self.app.read_property(address, identifier, 'segmentation-supported')
+            vendor = await self.app.read_property(address, identifier, 'vendor-identifier')
+        except Exception as e:
+            self.silent_until[key] = time.monotonic() + self.SILENT_RETRY_SECONDS
+            _log.warning(f'No I-Am from {key} and its device object did not answer ({e}): '
+                         f'not asked again for {int(self.SILENT_RETRY_SECONDS)} s')
+            return False
+        i_am = IAmRequest(iAmDeviceIdentifier=identifier, maxAPDULengthAccepted=max_apdu,
+                          segmentationSupported=segmentation, vendorID=vendor)
+        i_am.pduSource = address
+        await cache.set_device_info(i_am)
+        self.silent_until.pop(key, None)
+        _log.info(f'No I-Am from {key}: device info read from its device object ({identifier[1]})')
+        return True
+
     async def batch_read(self, device_address: str, read_specifications: dict[str, dict]):
         results = {}
         try:
+            if not await self.ensure_device_info(device_address):
+                # as BatchRead would report it, without its second Who-Is
+                return {key: RuntimeError('no response') for key in read_specifications}
             daopr_list = [
                 DeviceAddressObjectPropertyReference(
                     key=key,

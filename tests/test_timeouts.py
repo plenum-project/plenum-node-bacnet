@@ -29,9 +29,9 @@ def test_apdu_settings_reach_the_local_device_object():
 
 
 @pytest.mark.parametrize('apdu_timeout, retries, explicit, expected', [
-    (3.0, 3, None, (30.0, 60.0)),        # 12 s cycle: request 2 cycles -> floor 30; batch 5 cycles = 60
+    (3.0, 3, None, (30.0, 72.0)),        # 12 s cycle: request 2 cycles -> floor 30; batch 6 cycles = 72
     (1.0, 0, None, (30.0, 30.0)),        # tiny cycle: both floored at 30
-    (10.0, 3, None, (80.0, 200.0)),      # 40 s cycle
+    (10.0, 3, None, (80.0, 240.0)),      # 40 s cycle
     (3.0, 3, 45.0, (30.0, 45.0)),        # explicit batch limit honoured
     (3.0, 3, 5.0, (30.0, 30.0)),         # but never below the floor
 ])
